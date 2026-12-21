@@ -1,0 +1,3 @@
+stem,light,occlusion,crowding,alignment_quality
+sample_000001,day,none,sparse,good
+sample_000002,night,partial,crowded,poor

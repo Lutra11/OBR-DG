@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+env/
+
+# Environments / IDE
+.idea/
+.vscode/
+
+# Datasets (never commit raw data)
+dataset/
+datasets/
+*.zip
+*.tar
+*.tar.gz
+
+# Experiment artifacts (results, checkpoints, logs)
+results/
+results_debug/
+outputs/
+runs/
+process/
+*.pt
+*.pth
+*.onnx
+*.log
+*.ckpt
+
+# OS
+.DS_Store
+Thumbs.db

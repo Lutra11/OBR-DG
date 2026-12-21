@@ -1,0 +1,3 @@
+method,detector,source,seed,same_split,source_AP50,source_AP50:95,LLVIP_AP50,LLVIP_AP50:95,CVC-14_AP50,CVC-14_AP50:95,FLIR-align-3class_AP50,FLIR-align-3class_AP50:95,Target Avg,Target Worst,params_m,gflops,train_seconds
+daff,待填,LLVIP,42,待填,待填,待填,待填,待填,待填,待填,待填,待填,待填,待填,待填,待填,待填
+daff,待填,FLIR-align-3class,42,待填,待填,待填,待填,待填,待填,待填,待填,待填,待填,待填,待填,待填,待填
