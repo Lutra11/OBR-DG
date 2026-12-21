@@ -3,6 +3,8 @@ from typing import Dict, Tuple
 
 import torch
 
+from .pedestrian import pseudo_domain
+
 
 def jitter_tensor(x: torch.Tensor, brightness: float, contrast: float, gamma: float, noise: float) -> torch.Tensor:
     mean = x.mean(dim=(1, 2), keepdim=True)
@@ -42,17 +44,22 @@ def _sample_shared() -> Dict[str, float]:
 
 def apply_mcpda(rgb: torch.Tensor, tir: torch.Tensor, policy: str = "independent") -> Tuple[torch.Tensor, torch.Tensor]:
     """Apply one explicit MCPDA policy while preserving shared geometry."""
+    if policy == "mixed":
+        visible, infrared = pseudo_domain(rgb[None], tir[None])
+        return visible[0], infrared[0]
+    if policy == "clean":
+        return rgb, tir
     if policy == "rgb_only":
         rgb = jitter_tensor(rgb, **_sample_rgb())
     elif policy == "thermal_only":
-        tir = jitter_tensor(tir, **_sample_thermal())
+        tir = jitter_tensor(tir[:1], **_sample_thermal()).repeat(3, 1, 1)
     elif policy == "shared":
         params = _sample_shared()
         rgb = jitter_tensor(rgb, **params)
         tir = jitter_tensor(tir, **params)
     elif policy == "independent":
         rgb = jitter_tensor(rgb, **_sample_rgb())
-        tir = jitter_tensor(tir, **_sample_thermal())
+        tir = jitter_tensor(tir[:1], **_sample_thermal()).repeat(3, 1, 1)
     else:
         raise ValueError(f"Unknown MCPDA policy: {policy}")
     if policy in {"thermal_only", "independent"}:

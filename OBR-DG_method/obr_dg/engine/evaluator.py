@@ -36,8 +36,7 @@ def decode_predictions(pred: torch.Tensor, conf_thres: float = 0.01, max_det: in
 def average_precision(rec: np.ndarray, prec: np.ndarray) -> float:
     mrec = np.concatenate(([0.0], rec, [1.0]))
     mpre = np.concatenate(([1.0], prec, [0.0]))
-    for i in range(mpre.size - 1, 0, -1):
-        mpre[i - 1] = np.maximum(mpre[i - 1], mpre[i])
+    mpre = np.maximum.accumulate(mpre[::-1])[::-1]
     idx = np.where(mrec[1:] != mrec[:-1])[0]
     return float(np.sum((mrec[idx + 1] - mrec[idx]) * mpre[idx + 1]))
 
@@ -51,22 +50,22 @@ def evaluate_ap(model: torch.nn.Module, loader: DataLoader, device: torch.device
             detections = decode_predictions(pred)
             for det, labels in zip(detections, batch["labels"]):
                 gt = yolo_to_xyxy(labels.to(device))
+                # Reuse the same best-GT matches across thresholds. Keep the first
+                # qualifying detection in score order for each GT, as before.
+                scores = det[:, 4].tolist()
+                if scores and gt.shape[0]:
+                    best_iou, best_idx = box_iou(det[:, :4], gt).max(dim=1)
+                    overlaps = best_iou.cpu().numpy()
+                    indices = best_idx.cpu().numpy()
                 for thr in iou_thresholds:
                     stats[thr]["n_gt"] += gt.shape[0]
-                    matched = torch.zeros(gt.shape[0], dtype=torch.bool, device=device)
-                    if det.numel() == 0:
-                        continue
-                    ious = box_iou(det[:, :4], gt)
-                    for di in range(det.shape[0]):
-                        stats[thr]["scores"].append(float(det[di, 4].detach().cpu()))
-                        if gt.shape[0] == 0:
-                            stats[thr]["tp"].append(0)
-                            continue
-                        best_iou, best_idx = ious[di].max(0)
-                        ok = best_iou >= thr and not matched[best_idx]
-                        stats[thr]["tp"].append(1 if ok else 0)
-                        if ok:
-                            matched[best_idx] = True
+                    stats[thr]["scores"].extend(scores)
+                    tp = np.zeros(len(scores), dtype=np.int64)
+                    if scores and gt.shape[0]:
+                        candidates = np.flatnonzero(overlaps >= thr)
+                        first = np.unique(indices[candidates], return_index=True)[1]
+                        tp[candidates[first]] = 1
+                    stats[thr]["tp"].extend(tp.tolist())
     results = {}
     aps = []
     for thr, row in stats.items():

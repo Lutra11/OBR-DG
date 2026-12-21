@@ -15,7 +15,7 @@ import torch.nn as nn
 from obr_dg.config.defaults import ExperimentConfig
 from obr_dg.experiments._paper_common import collect_result_rows, parse_cfg
 from obr_dg.experiments._v4_common import RUNS_ROOT, display, mean, write_csv, write_json
-from obr_dg.losses import aux_consistency_loss, detection_loss
+from obr_dg.losses import detection_loss, pedestrian_loss
 from obr_dg.methods import relation_loss
 from obr_dg.models import make_model
 
@@ -83,11 +83,13 @@ def peak_training_memory(method: str, cfg: ExperimentConfig, device: torch.devic
     tir = torch.rand_like(rgb)
     labels = [torch.tensor([[0.0, 0.5, 0.5, 0.2, 0.3]], device=device) for _ in range(cfg.batch_size)]
     pred, features = student(rgb, tir)
-    loss, _ = detection_loss(pred, labels)
+    criterion = pedestrian_loss if method == "obr_dg" else detection_loss
+    loss, _ = criterion(pred, labels)
     if method in {"object_relation", "obr_dg"}:
         with torch.no_grad():
             _, teacher_features = teacher(rgb, tir)
-        relation, _ = relation_loss(features, teacher_features, labels, cfg.bg_eta, True, method == "obr_dg")
+        relation, _ = relation_loss(features, teacher_features, labels, cfg.bg_eta, True, method == "obr_dg",
+                                    bg_expand=cfg.bg_expand)
         loss = loss + cfg.lambda_rel * relation
     loss.backward()
     optimizer.step()

@@ -126,7 +126,7 @@ def find_checkpoint(root: Path, method: str, source: str, seed: int, detector: O
 def load_checkpoint_model(path: Path, method: str, device: torch.device):
     checkpoint = torch.load(path, map_location=device, weights_only=False)
     cfg = checkpoint.get("cfg", {})
-    model = make_model(method, "rgbt", str(cfg.get("detector", "icafusion"))).to(device)
+    model = make_model(method, "rgbt", str(cfg.get("detector", "icafusion")), state_dict=checkpoint["model"]).to(device)
     model.load_state_dict(checkpoint["model"])
     model.eval()
     return model, cfg

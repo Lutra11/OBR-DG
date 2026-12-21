@@ -72,7 +72,7 @@ class TinyRGBTDetector(nn.Module):
 SUPPORTED_DETECTORS = ("icafusion", "yolo11", "tiny_rgbt")
 
 
-def make_model(method: str, mode: str = "rgbt", detector: str = "icafusion") -> nn.Module:
+def make_model(method: str, mode: str = "rgbt", detector: str = "icafusion", *, state_dict=None) -> nn.Module:
     del mode
     kwargs = {
         "use_mixstyle": method == "mixstyle",
@@ -82,7 +82,8 @@ def make_model(method: str, mode: str = "rgbt", detector: str = "icafusion") -> 
     if normalized == "icafusion":
         from obr_dg.models.icafusion_detector import ICAFusionRGBTDetector
 
-        return ICAFusionRGBTDetector(**kwargs)
+        use_p2 = method == "obr_dg" if state_dict is None else "lateral.0.weight" in state_dict
+        return ICAFusionRGBTDetector(use_p2=use_p2, **kwargs)
     if normalized == "yolo11":
         from obr_dg.models.yolo11_rgbt_detector import YOLO11RGBTDetector
 

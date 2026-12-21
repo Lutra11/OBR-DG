@@ -9,12 +9,11 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from PIL import Image, ImageDraw
 import torch
-import torch.nn.functional as F
 
 from obr_dg.data import RGBTDetectionDataset
 from obr_dg.engine.evaluator import decode_predictions
 from obr_dg.experiments._paper_common import clone_cfg, experiment_log_dir, log_run_event, parse_cfg, write_json
-from obr_dg.methods.obrc import roi_pool_one
+from obr_dg.methods.obrc import relation_matrices
 from obr_dg.models import make_model
 from obr_dg.utils.boxes import yolo_to_xyxy
 
@@ -89,8 +88,9 @@ def find_checkpoint(root: Path, fallback_root: Path, method: str, seed: int) -> 
 def load_model(method: str, checkpoint: Path, device: torch.device):
     state = torch.load(checkpoint, map_location=device)
     cfg = state.get("cfg", {}) if isinstance(state, dict) else {}
-    model = make_model(method, "rgbt", str(cfg.get("detector", "icafusion"))).to(device)
-    model.load_state_dict(state["model"] if isinstance(state, dict) and "model" in state else state)
+    weights = state.get("model", state)
+    model = make_model(method, "rgbt", str(cfg.get("detector", "icafusion")), state_dict=weights).to(device)
+    model.load_state_dict(weights)
     model.eval()
     return model
 
@@ -102,29 +102,18 @@ def load_dataset(cfg, dataset_name: str, split: str, num_samples: int):
         return RGBTDetectionDataset(cfg.dataset_root, dataset_name, "val", cfg.image_size, num_samples, "rgbt", False)
 
 
-def relation_matrix(features: Dict[str, torch.Tensor], labels, bg_eta: float = 0.05) -> Optional[torch.Tensor]:
-    if labels.numel() == 0:
+def relation_matrix(features: Dict[str, torch.Tensor], labels, bg_eta: float = 0.05,
+                    bg_expand: float = 1.5) -> Optional[torch.Tensor]:
+    matrices, valid = relation_matrices(features, [labels], bg_expand)
+    if matrices is None:
         return None
-    row = labels[0]
-    _, cx, cy, w, h = row.to(features["fused"].device)
-    obj_nodes, bg_nodes = [], []
-    for key in ["rgb", "tir", "fused"]:
-        feat = features[key][0:1]
-        obj = roi_pool_one(feat, cx, cy, w, h, expand=1.0)
-        bg = roi_pool_one(feat, cx, cy, w, h, expand=1.5) - obj
-        obj_nodes.append(obj)
-        bg_nodes.append(bg)
-    nodes = obj_nodes + bg_nodes
-    min_dim = min(node.numel() for node in nodes)
-    nodes = torch.stack([node[:min_dim] for node in nodes], dim=0)
-    nodes = F.normalize(F.layer_norm(nodes, nodes.shape[-1:]), dim=-1)
-    matrix = nodes @ nodes.t()
+    matrix = matrices[0]
     weight = torch.zeros_like(matrix)
     for p, q in [(0, 1), (0, 2), (1, 2), (0, 3), (1, 4), (2, 5)]:
         weight[p, q] = weight[q, p] = 1.0
     for p, q in [(3, 4), (3, 5), (4, 5)]:
         weight[p, q] = weight[q, p] = bg_eta
-    return (matrix * weight).detach().cpu()
+    return (matrix * weight * valid[0, :, None] * valid[0, None, :]).detach().cpu()
 
 
 def draw_relation_heatmap(matrix: Optional[torch.Tensor], size: Tuple[int, int]) -> Image.Image:
@@ -218,7 +207,8 @@ def main() -> None:
                 draw_boxes(panel, det[:, :4] if det.numel() else det, (220, 0, 0), "Pred", det[:, 4] if det.numel() else None)
             sheet.paste(panel, (col_idx * cell_size[0], row_y + header_h))
 
-        matrix = relation_matrix(final_features, sample["labels"], bg_eta=0.05) if final_features is not None else None
+        matrix = (relation_matrix(final_features, sample["labels"], cfg.bg_eta, cfg.bg_expand)
+                  if final_features is not None else None)
         heatmap = draw_relation_heatmap(matrix, cell_size)
         sheet.paste(heatmap, (6 * cell_size[0], row_y + header_h))
 

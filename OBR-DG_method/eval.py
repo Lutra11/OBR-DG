@@ -15,10 +15,10 @@ def main() -> None:
     parser.add_argument("--dataset-root", default=r"E:\OBR-DG\dataset")
     parser.add_argument("--dataset", default="llvip")
     parser.add_argument("--split", default="test")
-    parser.add_argument("--method", default="source_only")
+    parser.add_argument("--method", default="")
     parser.add_argument("--detector", default="")
     parser.add_argument("--batch-size", type=int, default=8)
-    parser.add_argument("--image-size", type=int, default=416)
+    parser.add_argument("--image-size", type=int)
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--device", default="cuda")
     args = parser.parse_args()
@@ -26,18 +26,18 @@ def main() -> None:
     ckpt = torch.load(args.checkpoint, map_location="cpu")
     ckpt_cfg = ckpt.get("cfg", {}) if isinstance(ckpt, dict) else {}
     detector = args.detector or str(ckpt_cfg.get("detector", "icafusion"))
+    args.method = args.method or ckpt_cfg.get("method", "source_only")
     cfg = ExperimentConfig(
         dataset_root=args.dataset_root,
         method=args.method,
         detector=detector,
         batch_size=args.batch_size,
-        image_size=args.image_size,
+        image_size=args.image_size or ckpt_cfg.get("image_size", 416),
         workers=args.workers,
         device=args.device,
     )
     device = torch.device(args.device if args.device == "cpu" or torch.cuda.is_available() else "cpu")
-    model = make_model(args.method, resolve_mode(args.method), detector).to(device)
-    ckpt = torch.load(args.checkpoint, map_location=device)
+    model = make_model(args.method, resolve_mode(args.method), detector, state_dict=ckpt["model"]).to(device)
     model.load_state_dict(ckpt["model"])
     metrics = evaluate_dataset(model, cfg, args.dataset, args.split, device, resolve_mode(args.method))
     print(json.dumps(metrics, ensure_ascii=False, indent=2))

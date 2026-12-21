@@ -89,8 +89,9 @@ def find_checkpoint(root: Path, method: str, seed: int) -> Optional[Path]:
 def load_model(method: str, checkpoint: Path, device: torch.device):
     state = torch.load(checkpoint, map_location=device)
     cfg = state.get("cfg", {}) if isinstance(state, dict) else {}
-    model = make_model(method, "rgbt", str(cfg.get("detector", "icafusion"))).to(device)
-    model.load_state_dict(state["model"] if isinstance(state, dict) and "model" in state else state)
+    weights = state.get("model", state)
+    model = make_model(method, "rgbt", str(cfg.get("detector", "icafusion")), state_dict=weights).to(device)
+    model.load_state_dict(weights)
     model.eval()
     return model
 

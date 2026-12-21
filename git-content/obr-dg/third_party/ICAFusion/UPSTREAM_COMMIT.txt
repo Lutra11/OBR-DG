@@ -1,0 +1,4 @@
+Repository: https://github.com/chanchanchan97/ICAFusion.git
+Pinned commit: 6c06b831c70f484b7a434d51cd71e2a2586d1998
+Integration: local OBR-DG bridge, deterministic formal protocol, Windows portability fixes
+Base detector: dual-stream YOLOv5-L with TransformerFusionBlock and P3/P4/P5 Detect head

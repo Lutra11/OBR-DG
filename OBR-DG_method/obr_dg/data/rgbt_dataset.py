@@ -9,6 +9,7 @@ from obr_dg.config.defaults import normalize_dataset_name
 from obr_dg.data.transforms import maybe_shared_geometry, pil_to_tensor
 from obr_dg.methods.augmix import apply_augmix_pair
 from obr_dg.methods.mcpda import apply_mcpda
+from obr_dg.methods.pedestrian import zoom_people
 
 
 def find_dataset_dir(dataset_root: str, dataset_name: str) -> Path:
@@ -66,7 +67,9 @@ def read_yolo_labels(path: Optional[Path]) -> torch.Tensor:
         cls = int(float(parts[0]))
         if cls != 0:
             continue
-        rows.append([0.0] + [float(x) for x in parts[1:5]])
+        cx, cy, width, height = (float(x) for x in parts[1:5])
+        if 0 <= cx <= 1 and 0 <= cy <= 1 and 0 < width <= 1 and 0 < height <= 1:
+            rows.append([0.0, cx, cy, width, height])
     return torch.tensor(rows, dtype=torch.float32) if rows else torch.zeros((0, 5), dtype=torch.float32)
 
 
@@ -111,19 +114,26 @@ class RGBTDetectionDataset(Dataset):
         tir_pil = Image.open(ir_path)
         labels = read_yolo_labels(label_path)
         if self.augment:
-            rgb_pil, tir_pil, labels = maybe_shared_geometry(rgb_pil, tir_pil, labels)
+            rgb_pil, tir_pil, labels = maybe_shared_geometry(
+                rgb_pil, tir_pil, labels, scale_jitter=self.method == "obr_dg"
+            )
 
         clean_rgb = pil_to_tensor(rgb_pil, self.image_size, rgb=True)
         clean_tir = pil_to_tensor(tir_pil, self.image_size, rgb=False)
+        if self.augment and self.method == "obr_dg":
+            pair, labels = zoom_people(torch.cat((clean_rgb, clean_tir)), labels)
+            clean_rgb, clean_tir = pair.chunk(2)
         rgb, tir = clean_rgb.clone(), clean_tir.clone()
         augmix_rgb2, augmix_tir2 = clean_rgb.clone(), clean_tir.clone()
         relation_variants = {
-            "obr_dg", "object_relation", "obr_dg_no_ema", "obr_dg_no_object", "obr_dg_no_background",
+            "object_relation", "obr_dg_no_ema", "obr_dg_no_object", "obr_dg_no_background",
             "relation_rgb_t_object", "relation_rgb_t_f_object", "relation_object_background",
         }
         if self.augment and self.method == "augmix":
             rgb, tir = apply_augmix_pair(rgb, tir)
             augmix_rgb2, augmix_tir2 = apply_augmix_pair(clean_rgb.clone(), clean_tir.clone())
+        elif self.augment and self.method == "obr_dg":
+            rgb, tir = apply_mcpda(rgb, tir, "mixed")
         elif self.augment and self.method == "mcpda_rgb_only":
             rgb, tir = apply_mcpda(rgb, tir, "rgb_only")
         elif self.augment and self.method == "mcpda_thermal_only":

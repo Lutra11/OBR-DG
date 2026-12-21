@@ -37,6 +37,8 @@ class ExperimentConfig:
     device: str = "cuda"
     max_train_samples: int = 0
     max_eval_samples: int = 0
+    val_fraction: float = 0.0
+    val_interval: int = 5
     lambda_rel: float = 0.1
     warmup_epochs: int = 5
     ramp_epochs: int = 10

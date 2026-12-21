@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# IDE
+.idea/
+.vscode/
+
+# Model weights and generated artifacts
+*.pt
+*.pth
+*.onnx
+*.engine
+*.cache
+runs/
+formal_results/
+formal_protocols/
+formal_cross_validation/
+
+# Dataset payloads must never be committed
+dataset/*
+!dataset/README.md
+

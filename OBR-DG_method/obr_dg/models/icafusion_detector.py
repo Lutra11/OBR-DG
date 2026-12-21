@@ -2,6 +2,7 @@ from typing import Dict, Tuple
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from obr_dg.models.tiny_rgbt_detector import mixstyle
 
@@ -69,7 +70,8 @@ class ICAFusionRGBTDetector(nn.Module):
     detection grid plus RGB, thermal and fused feature maps.
     """
 
-    def __init__(self, use_mixstyle: bool = False, modality_dropout: float = 0.0) -> None:
+    def __init__(self, use_mixstyle: bool = False, modality_dropout: float = 0.0,
+                 use_p2: bool = False) -> None:
         super().__init__()
         self.use_mixstyle = use_mixstyle
         self.modality_dropout = modality_dropout
@@ -87,7 +89,16 @@ class ICAFusionRGBTDetector(nn.Module):
             nn.SiLU(inplace=True),
             ResidualBlock(192),
         )
-        self.head = nn.Conv2d(192, 6, 1)
+        self.use_p2 = use_p2
+        if use_p2:
+            # Keep the stride-8 receptive field and inject aligned stride-4 detail.
+            self.context = nn.Sequential(
+                nn.Conv2d(192, 64, 1, bias=False), nn.BatchNorm2d(64), nn.SiLU(),
+                nn.Conv2d(64, 64, 3, padding=2, dilation=2, bias=False), nn.BatchNorm2d(64),
+            )
+            self.lateral = nn.Sequential(nn.Conv2d(128, 64, 1, bias=False), nn.BatchNorm2d(64))
+            self.refine = nn.Sequential(nn.SiLU(), ResidualBlock(64))
+        self.head = nn.Conv2d(64 if use_p2 else 192, 6, 1)
 
     def _regularize_inputs(self, rgb: torch.Tensor, tir: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
         if self.training and self.modality_dropout > 0:
@@ -101,11 +112,15 @@ class ICAFusionRGBTDetector(nn.Module):
         rgb, tir = self._regularize_inputs(rgb, tir)
         rgb = self.rgb_stage2(self.rgb_stem(rgb))
         tir = self.tir_stage2(self.tir_stem(tir))
-        rgb, tir = self.cross2(rgb, tir)
-        rgb = self.rgb_stage3(rgb)
-        tir = self.tir_stage3(tir)
+        r2, t2 = self.cross2(rgb, tir)
+        rgb = self.rgb_stage3(r2)
+        tir = self.tir_stage3(t2)
         rgb, tir = self.cross3(rgb, tir)
         if self.training and self.use_mixstyle:
             rgb, tir = mixstyle(rgb), mixstyle(tir)
         fused = self.fuse(torch.cat((rgb, tir, rgb - tir, rgb * tir), dim=1))
+        if self.use_p2:
+            context = F.interpolate(self.context(fused), size=r2.shape[-2:], mode="nearest")
+            fused = self.refine(self.lateral(torch.cat((r2, t2), dim=1)) + context)
+            rgb, tir = r2, t2
         return self.head(fused), {"rgb": rgb, "tir": tir, "fused": fused}

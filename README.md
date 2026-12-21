@@ -1,5 +1,12 @@
 # OBR-DG
 
+The [full ICAFusion experiment package](git-content/README.md) contains the
+dual-stream YOLOv5-L implementation and the fixed 640-pixel protocols.
+The [lightweight implementation](OBR-DG_method/README.md) uses a separate
+environment and a stride-4 detection grid for the full model. Run each entry
+from its documented working directory. The two implementations have different
+checkpoint formats.
+
 **Object–Background Relation Consistency for Single-Source Domain Generalized RGB-T Pedestrian Detection**
 
 This repository contains the complete, runnable code of the OBR-DG project:

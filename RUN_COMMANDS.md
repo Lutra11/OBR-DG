@@ -1,6 +1,6 @@
 # Complete Run Commands
 
-All commands below are executed from the repository root (`git-content/`),
+All commands below are executed from the repository root,
 with the environment activated (`python` on PATH). Replace `<repo>` with the
 absolute path of this repository if you prefer absolute paths.
 
@@ -15,6 +15,40 @@ accepts a custom `--output-root`.
 ---
 
 ## 1. OBR-DG core method (`OBR-DG_method`)
+
+### Full training on this Windows workspace
+
+The following PowerShell commands use the ICAFusion-compatible detector in this
+checkout. Run either protocol independently. The local interpreter below has
+PyTorch 1.12.0+cu116, older than the requirements file. Compatibility is untested.
+
+```powershell
+Set-Location D:\obr-dg
+$python = 'E:\Project\pcnet-py310\python.exe'
+$full = @('OBR-DG_method\train.py', '--dataset-root', 'E:\OBR-DG\dataset',
+          '--output-root', '.\results', '--table', 'full', '--detector', 'icafusion',
+          '--method', 'obr_dg', '--relation-graph', 'full', '--epochs', '100',
+          '--image-size', '512', '--batch-size', '4', '--lr', '0.0005',
+          '--val-fraction', '0.05', '--val-interval', '5', '--device', 'cuda')
+& $python -u @full --source llvip --targets 'cvc,flir'
+& $python -u @full --source flir --targets 'llvip,cvc'
+```
+
+The full run uses mixed MCPDA policies, paired scale augmentation, focal
+objectness, GIoU regression, IoU-aware confidence, and warmup followed by cosine
+learning-rate decay. These training changes affect comparisons with earlier runs.
+The full ICAFusion-compatible model now merges stride-8 context with stride-4
+features. The decoder keeps the same six channels, with a denser grid. Older
+checkpoints are detected automatically by the evaluation entry point.
+
+The commands aim to hold out 5% of source training pairs using the run seed.
+Groups of 100 consecutive frame numbers stay together when multiple groups exist.
+The exact counts are reported in the run metrics.
+After relation warmup, validation selects the student with the highest mean of
+source AP50 and AP75. The last epoch is always considered. Target testing starts
+after selection. Each run writes `model.pt`, `history.json`, and `metrics.json`
+under `results/full/obr_dg_<source>_seed42/`. Use `--val-fraction 0` to train on
+every source image and keep the final epoch.
 
 ### Protocol A — LLVIP as the only source domain
 
@@ -55,7 +89,9 @@ python OBR-DG_method/eval.py \
 | `--warmup-epochs` | 5 | Warmup before consistency ramp |
 | `--ramp-epochs` | 10 | Consistency ramp length |
 | `--ema-decay` | 0.999 | EMA teacher decay |
-| `--bg-eta` | 0.25 | Background objectness threshold |
+| `--bg-eta` | 0.25 | Relative loss weight for cross-modal background edges |
+| `--val-fraction` | 0 | Fraction held out from the source training split |
+| `--val-interval` | 5 | Epoch interval for source validation |
 | `--bg-expand` | 1.5 | Background region expansion factor |
 | `--relation-graph` | full | Relation graph variant |
 | `--seed` | 42 | Random seed |
