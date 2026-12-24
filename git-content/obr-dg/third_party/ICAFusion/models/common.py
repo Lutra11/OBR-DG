@@ -583,6 +583,9 @@ class LearnableWeights(nn.Module):
         self.w2 = nn.Parameter(torch.tensor([0.5]), requires_grad=True)
 
     def forward(self, x1, x2):
+        if getattr(self, 'normalized', False):
+            mix = (self.w1 - self.w2).sigmoid()
+            return x1 * mix + x2 * (1 - mix)
         out = x1 * self.w1 + x2 * self.w2
         return out
 
@@ -825,13 +828,14 @@ class TransformerFusionBlock(nn.Module):
         rgb_fea_flat, ir_fea_flat = self.crosstransformer([rgb_fea_flat, ir_fea_flat])
 
         rgb_fea_CFE = rgb_fea_flat.contiguous().view(bs, new_h, new_w, new_c).permute(0, 3, 1, 2)
-        if self.training == True:
+        nearest = self.training or getattr(self, 'relation_view', False)
+        if nearest:
             rgb_fea_CFE = F.interpolate(rgb_fea_CFE, size=([h, w]), mode='nearest')
         else:
             rgb_fea_CFE = F.interpolate(rgb_fea_CFE, size=([h, w]), mode='bilinear')
         new_rgb_fea = rgb_fea_CFE + rgb_fea
         ir_fea_CFE = ir_fea_flat.contiguous().view(bs, new_h, new_w, new_c).permute(0, 3, 1, 2)
-        if self.training == True:
+        if nearest:
             ir_fea_CFE = F.interpolate(ir_fea_CFE, size=([h, w]), mode='nearest')
         else:
             ir_fea_CFE = F.interpolate(ir_fea_CFE, size=([h, w]), mode='bilinear')

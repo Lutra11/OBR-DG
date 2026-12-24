@@ -49,15 +49,20 @@ from obr_dg_bridge import (
     relation_loss,
 )
 from obr_dg.modules.mcpda import paired_zoom
+from obr_dg.modules.ema_teacher import FULL_LAYERS, enable_balanced_pooling
+from obr_dg.modules.pedestrian import smallness
 
 
 def train_rgb_ir(hyp, opt, device, tb_writer=None):
     full = opt.method == 'obr_dg'
-    capture_layers = (2, 12, 4, 14, 20) if full else (4, 14, 20)
+    capture_layers = FULL_LAYERS if full else (4, 14, 20)
     if full:
         # Keep real scenes in the batch. Apply appearance shifts after the clean
         # teacher view is split off, not as a second HSV transform on both sensors.
-        hyp.update(mosaic=0.65, hsv_h=0.0, hsv_s=0.0, hsv_v=0.0, small_box_gain=0.5)
+        hyp.update(mosaic=0.65, hsv_h=0.0, hsv_s=0.0, hsv_v=0.0, small_box_gain=0.30)
+        # Give short training budgets a plateau at full relation strength.
+        opt.warmup_epochs = min(opt.warmup_epochs, max(1, opt.epochs // 4))
+        opt.ramp_epochs = min(opt.ramp_epochs, max(1, opt.epochs // 3))
     os.environ["WANDB_MODE"] = "offline"
     logger.info(colorstr('hyperparameters: ') + ', '.join(f'{k}={v}' for k, v in hyp.items()))
     save_dir, epochs, batch_size, total_batch_size, weights, rank = \
@@ -155,6 +160,16 @@ def train_rgb_ir(hyp, opt, device, tb_writer=None):
             pg0.append(v.weight)  # no decay
         elif hasattr(v, 'weight') and isinstance(v.weight, nn.Parameter):
             pg1.append(v.weight)  # apply decay
+
+    if full:
+        enable_balanced_pooling(model)
+        # YOLO's weight/bias traversal omits the named pool logits and positional
+        # embeddings. Include these exactly once and keep them out of bias warmup.
+        registered = {id(p) for p in pg0 + pg1 + pg2}
+        remaining = [(name, p) for name, p in model.named_parameters()
+                     if p.requires_grad and id(p) not in registered]
+        pg0.extend(p for _, p in remaining)
+        logger.info('OBR-DG additional trainable tensors: %s', [name for name, _ in remaining])
 
     if opt.adam:
         optimizer = optim.Adam(pg0, lr=hyp['lr0'], betas=(hyp['momentum'], 0.999))  # adjust beta1 to momentum
@@ -293,6 +308,13 @@ def train_rgb_ir(hyp, opt, device, tb_writer=None):
 
     for epoch in range(start_epoch, epochs):  # epoch ------------------------------------------------------------------
         model.train()
+        ramp = consistency_ramp(epoch, opt.warmup_epochs, opt.ramp_epochs)
+        # Restore uncropped scene context towards the end of training.
+        zoom_probability = 0.30 * min(1.0, (epochs - 1 - epoch) / max(1, epochs * 0.25))
+        if full:
+            scale_counts = torch.zeros((2, 2), dtype=torch.long)
+            print(f'[OBR-DG] epoch={epoch + 1}/{epochs} zoom_probability={zoom_probability:.3f} '
+                  f'relation_weight={opt.lambda_rel * ramp:.4f}', flush=True)
 
         # Update image weights (optional)
         if opt.image_weights:
@@ -325,7 +347,14 @@ def train_rgb_ir(hyp, opt, device, tb_writer=None):
             ni = i + nb * epoch  # number integrated batches (since train start)
             imgs = imgs.to(device, non_blocking=True).float() / 255.0  # uint8 to float32, 0-255 to 0.0-1.0
             if full:
-                imgs, targets = paired_zoom(imgs, targets)
+                before = targets
+                imgs, targets = paired_zoom(imgs, targets, zoom_probability)
+                # CPU labels, before the transfer. Report the actual distribution
+                # after cropping, including people that moved across the scale boundary.
+                for row, gt in enumerate((before, targets)):
+                    small_count = (smallness(gt[:, 4:6]) > 0).sum()
+                    scale_counts[row, 0] += small_count
+                    scale_counts[row, 1] += len(gt) - small_count
             if opt.multi_scale:
                 sz = random.randrange(int(imgsz * 0.5), int(imgsz * 1.5 + gs)) // gs * gs
                 sf = sz / max(imgs.shape[2:])
@@ -370,7 +399,7 @@ def train_rgb_ir(hyp, opt, device, tb_writer=None):
                 pred = model(imgs_rgb, imgs_ir)  # forward
                 device_targets = targets.to(device)
                 loss, loss_items = compute_loss(pred, device_targets)  # loss scaled by batch_size
-                ramp = consistency_ramp(epoch, opt.warmup_epochs, opt.ramp_epochs)
+                det_loss = loss.detach()
                 auxiliary_loss = loss * 0.0
                 if opt.method == 'augmix' and second_view is not None:
                     pred_clean = model(clean_rgb, clean_ir)
@@ -426,7 +455,7 @@ def train_rgb_ir(hyp, opt, device, tb_writer=None):
                 if now >= next_progress:
                     print(
                         f'[FORMAL PROGRESS] epoch={epoch + 1}/{epochs} batch={i + 1}/{nb} '
-                        f'det_loss={float(loss.detach()):.6f} aux_loss={float(auxiliary_loss.detach()):.6f} '
+                        f'det_loss={float(det_loss):.6f} aux_loss={float(auxiliary_loss.detach()):.6f} '
                         f'elapsed_sec={now - training_started:.1f}',
                         flush=True,
                     )
@@ -434,6 +463,13 @@ def train_rgb_ir(hyp, opt, device, tb_writer=None):
 
             # end batch ------------------------------------------------------------------------------------------------
         # end epoch ----------------------------------------------------------------------------------------------------
+        if full and rank in [-1, 0]:
+            counts_file = save_dir / 'source_scales.csv'
+            with counts_file.open('a', encoding='utf-8') as stream:
+                if stream.tell() == 0:
+                    stream.write('epoch,small_before,other_before,small_after,other_after,zoom_probability,relation_weight\n')
+                counts = ','.join(map(str, scale_counts.flatten().tolist()))
+                stream.write(f'{epoch + 1},{counts},{zoom_probability:.4f},{opt.lambda_rel * ramp:.4f}\n')
 
         # Scheduler
         lr = [x['lr'] for x in optimizer.param_groups]  # for tensorboard

@@ -4,7 +4,8 @@
 
 - `obr_dg/modules/mcpda.py`：模态条件伪域增强；
 - `obr_dg/modules/ema_teacher.py`：EMA 教师特征提取和一致性权重调度；
-- `obr_dg/modules/obrc.py`：六节点对象–背景关系图与一致性损失；
+- `obr_dg/modules/obrc.py`：按目标尺寸组合 P2、P3 和 P4 的目标与背景关系。
+- `obr_dg/modules/pedestrian.py`：配对裁剪、曝光校正与背景掩码。
 - `obr_dg/modules/baselines.py`：AugMix/MixStyle 对照实现，不属于本文创新；
 - `obr_dg/formal`：固定协议、审计、交叉验证、正式训练调度和官方评估；
 - `third_party/ICAFusion`：固定提交的官方 ICAFusion 代码及 OBR-DG 接入补丁；
@@ -21,15 +22,29 @@
       │                                  │
       └── MCPDA pseudo-domain view → Student ICAFusion
                                          │
-                  RGB / Thermal / Fused P3 features
+                P2 (RGB/T) + P3/P4 (RGB/T/Fused)
                                          │
-                              OBRC 六节点关系图
+                              OBRC 多尺度关系图
                                          │
                         student–teacher relation loss
 ```
 
 `third_party/ICAFusion/obr_dg_bridge.py` 只是适配器。它实际导入
 `obr_dg.modules`，因此正式训练执行的是上述第一方模块，而不是第三方目录中的隐藏副本。
+
+## 12 轮协议 A 对比
+
+从本目录运行下列命令。这个短实验保留正式版的数据划分、输入尺寸、随机种子、选模规则与评估器。正式训练入口仍为 100 轮。
+
+```powershell
+E:\Project\pcnet-py310\python.exe -u -m obr_dg.formal.run_pilot12 --protocol A --method obr_dg --device 0 --batch-size 4 --workers 2 --output-root E:\OBR-DG\full_v3
+```
+
+输出位于 `pilot12/protocol_a/obr_dg_seed100/`。其中 `run_settings.json` 记录本次训练轮数、权重摘要和划分摘要。目录已有结果时需另选输出根目录。`source_scales.csv` 记录源域配对裁剪前后的两组行人数量。小行人组使用归一化框面积平方根小于 0.08 的内部训练阈值。该统计不能代替测试集的小目标 AP。
+
+12 轮训练中，关系损失在前 3 轮关闭，第 4 到第 7 轮线性增加，最后一轮关闭额外配对裁剪。对照时应分别核对各目标域的 AP50 和 AP50:95，目标域结果不参与选模。
+
+## 100 轮正式训练
 
 固定值定义在 `obr_dg/formal/__init__.py`：
 

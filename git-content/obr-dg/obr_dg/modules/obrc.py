@@ -1,11 +1,11 @@
-"""OBRC with clean EMA supervision at fused P3 and fine-grained two-stream P2."""
+"""Scale-aware OBRC over P2 details, P3 fusion and P4 context."""
 
 from typing import Dict
 
 import torch
 import torch.nn.functional as F
 
-from .pedestrian import region_weights, smallness
+from .pedestrian import largeness, region_weights, smallness
 
 
 def _gram(features, layers, image, masks):
@@ -52,6 +52,7 @@ def relation_loss(
     if not (use_object or use_background) or not targets.numel():
         return student[20].new_zeros((), dtype=torch.float32)
     has_detail = all(i in student and i in teacher for i in (2, 12))
+    has_context = all(i in student and i in teacher for i in (6, 16, 21))
     sums, masses = [], []
     # FP32 is important for fractional areas and low-variance thermal features.
     with torch.cuda.amp.autocast(enabled=False):
@@ -60,17 +61,26 @@ def relation_loss(
             labels = targets[targets[:, 0] == image, 1:6]
             if not labels.numel():
                 continue
-            scale = smallness(labels[:, 3:5])
+            wh = labels[:, 3:5]
             main, valid = _level_loss(student, teacher, (4, 14, 20), image, labels,
                                       bg_eta, use_object, use_background)
-            if has_detail:
-                detail, detail_valid = _level_loss(student, teacher, (2, 12), image, labels,
-                                                   bg_eta, use_object, use_background)
-                blend = 0.5 * scale * detail_valid
-                main = main + blend * (detail - main)
-            weight = (1 + 0.5 * scale) * valid
+            # One vote per pedestrian. A level replaces part of P3 supervision,
+            # never adds a second vote. All GT still mask the background at each level.
+            for enabled, layers, scale in ((has_detail, (2, 12), smallness(wh)),
+                                            (has_context, (6, 16, 21), largeness(wh))):
+                if not enabled:
+                    continue
+                extra, extra_valid = _level_loss(student, teacher, layers, image, labels,
+                                                 bg_eta, use_object, use_background)
+                usable = extra_valid & (scale > 0)
+                blend = torch.where(valid, 0.5 * scale, torch.ones_like(scale)) * usable
+                main = main + blend * (extra - main)
+                valid = valid | usable
+            weight = valid.float() if has_context else (1 + 0.5 * smallness(wh)) * valid
             if max_objects_per_image > 0:
-                chosen = scale.argsort(descending=True)[:max_objects_per_image]
+                order = wh.prod(1).argsort()
+                n = min(len(order), max_objects_per_image)
+                chosen = order[((torch.arange(n, device=order.device) + 0.5) * len(order) / n).long()]
                 main, weight = main[chosen], weight[chosen]
             sums.append((main * weight).sum())
             masses.append(weight.sum())

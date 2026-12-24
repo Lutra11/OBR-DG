@@ -9,6 +9,7 @@ import yaml
 
 from obr_dg.formal import FORMAL_IMAGE_SIZE, FORMAL_SEED
 from obr_dg.formal.protocol import prepare_protocols
+from obr_dg.modules.ema_teacher import FULL_LAYERS, FUSION_LAYERS, ema_teacher_forward, enable_balanced_pooling
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -77,7 +78,7 @@ def main() -> None:
     hyp["obj"] *= 1.0
     hyp["label_smoothing"] = 0.0
     model.nc = 1
-    hyp["small_box_gain"] = 0.5
+    hyp["small_box_gain"] = 0.30
     model.hyp = hyp
     model.gr = 1.0
     model.names = ["person"]
@@ -103,17 +104,30 @@ def main() -> None:
     targets = targets.to(device)
     rgb, infrared = images[:, :3], images[:, 3:]
 
+    enable_balanced_pooling(model)
     ema = ModelEMA(model)
-    student_capture = FeatureCapture(model, (2, 12, 4, 14, 20))
-    teacher_capture = FeatureCapture(ema.ema, (2, 12, 4, 14, 20))
+    student_capture = FeatureCapture(model, FULL_LAYERS)
+    teacher_capture = FeatureCapture(ema.ema, FULL_LAYERS)
     student_rgb, student_ir, _ = augment_inputs("obr_dg", rgb, infrared)
     prediction = model(student_rgb, student_ir)
     detection_loss, loss_items = ComputeLoss(model)(prediction, targets)
-    with torch.no_grad():
-        ema.ema(rgb, infrared)
+    ema_teacher_forward(ema.ema, teacher_capture, rgb, infrared)
+    for capture in (student_capture, teacher_capture):
+        if set(capture.features) != set(FULL_LAYERS):
+            raise RuntimeError("Missing P2/P3/P4 relation features")
+    if any(getattr(ema.ema.model[i], "relation_view", False) for i in FUSION_LAYERS):
+        raise RuntimeError("Teacher is still using training interpolation after relation extraction")
     auxiliary = relation_loss(student_capture.features, teacher_capture.features, targets, 0.25)
     total = detection_loss + 0.1 * auxiliary * images.shape[0]
     total.backward()
+    for i in FUSION_LAYERS:
+        block = model.model[i]
+        params = (block.pos_emb_vis, block.pos_emb_ir, block.vis_coefficient.w1,
+                  block.vis_coefficient.w2, block.ir_coefficient.w1, block.ir_coefficient.w2)
+        if any(p.grad is None for p in params):
+            raise RuntimeError(f"Missing gradient for fusion block {i}")
+    student_capture.close()
+    teacher_capture.close()
     finite_gradients = all(parameter.grad is None or torch.isfinite(parameter.grad).all() for parameter in model.parameters())
 
     model.eval()

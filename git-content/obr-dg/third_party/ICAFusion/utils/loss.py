@@ -376,7 +376,9 @@ class ComputeLoss:
                     from obr_dg.modules.pedestrian import smallness
                     wh = tbox[i][:, 2:4] / tbox[i].new_tensor([pi.shape[3], pi.shape[2]])
                     weight = 1.0 + self.hyp['small_box_gain'] * smallness(wh)
-                    lbox += ((1.0 - iou.reshape(-1)) * weight).mean()
+                    # Keep the total P3 budget comparable to P4/P5, even when
+                    # every positive in a mosaic is a small person.
+                    lbox += ((1.0 - iou.reshape(-1)) * weight).sum() / weight.sum()
                 else:
                     lbox += (1.0 - iou).mean()
 

@@ -13,12 +13,14 @@ import torch
 from .pedestrian import pseudo_domain, zoom_people
 
 
-def paired_zoom(images: torch.Tensor, targets: torch.Tensor):
+def paired_zoom(images: torch.Tensor, targets: torch.Tensor, probability: float = 0.30):
     """Apply the same viewport to both sensors before constructing either view."""
+    if probability <= 0 or not targets.numel():
+        return images, targets
     pairs, annotations = [], []
     for index, pair in enumerate(images):
         labels = targets[targets[:, 0] == index, 1:]
-        pair, labels = zoom_people(pair, labels)
+        pair, labels = zoom_people(pair, labels, probability)
         pairs.append(pair)
         annotations.append(torch.cat((labels.new_full((len(labels), 1), index), labels), dim=1))
     return torch.stack(pairs), torch.cat(annotations)
