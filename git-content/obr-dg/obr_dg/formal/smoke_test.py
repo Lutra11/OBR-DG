@@ -9,6 +9,7 @@ import yaml
 
 from obr_dg.formal import FORMAL_IMAGE_SIZE, FORMAL_SEED
 from obr_dg.formal.protocol import prepare_protocols
+from obr_dg.full_v4 import FULL_V4
 from obr_dg.modules.ema_teacher import FULL_LAYERS, FUSION_LAYERS, ema_teacher_forward, enable_balanced_pooling
 
 
@@ -78,7 +79,7 @@ def main() -> None:
     hyp["obj"] *= 1.0
     hyp["label_smoothing"] = 0.0
     model.nc = 1
-    hyp["small_box_gain"] = 0.30
+    hyp.update(FULL_V4)
     model.hyp = hyp
     model.gr = 1.0
     model.names = ["person"]
@@ -117,7 +118,8 @@ def main() -> None:
             raise RuntimeError("Missing P2/P3/P4 relation features")
     if any(getattr(ema.ema.model[i], "relation_view", False) for i in FUSION_LAYERS):
         raise RuntimeError("Teacher is still using training interpolation after relation extraction")
-    auxiliary = relation_loss(student_capture.features, teacher_capture.features, targets, 0.25)
+    auxiliary = relation_loss(student_capture.features, teacher_capture.features, targets, 0.25,
+                              small_relation_gain=hyp["small_relation_gain"])
     total = detection_loss + 0.1 * auxiliary * images.shape[0]
     total.backward()
     for i in FUSION_LAYERS:

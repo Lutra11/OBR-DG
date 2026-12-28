@@ -47,6 +47,7 @@ def relation_loss(
     use_object: bool = True,
     use_background: bool = True,
     max_objects_per_image: int = 0,
+    small_relation_gain: float = 0.0,
 ) -> torch.Tensor:
     """Use all people by default. A positive optional cap limits the loss, never the exclusion mask."""
     if not (use_object or use_background) or not targets.numel():
@@ -64,9 +65,9 @@ def relation_loss(
             wh = labels[:, 3:5]
             main, valid = _level_loss(student, teacher, (4, 14, 20), image, labels,
                                       bg_eta, use_object, use_background)
-            # One vote per pedestrian. A level replaces part of P3 supervision,
-            # never adds a second vote. All GT still mask the background at each level.
-            for enabled, layers, scale in ((has_detail, (2, 12), smallness(wh)),
+            # Blend levels first, then weight each person once across the batch.
+            detail = smallness(wh)
+            for enabled, layers, scale in ((has_detail, (2, 12), detail),
                                             (has_context, (6, 16, 21), largeness(wh))):
                 if not enabled:
                     continue
@@ -76,7 +77,9 @@ def relation_loss(
                 blend = torch.where(valid, 0.5 * scale, torch.ones_like(scale)) * usable
                 main = main + blend * (extra - main)
                 valid = valid | usable
-            weight = valid.float() if has_context else (1 + 0.5 * smallness(wh)) * valid
+            # Preserve the original weighting for P3-only and P2/P3 experiments.
+            gain = small_relation_gain if has_context else 0.5
+            weight = (1 + gain * detail) * valid
             if max_objects_per_image > 0:
                 order = wh.prod(1).argsort()
                 n = min(len(order), max_objects_per_image)

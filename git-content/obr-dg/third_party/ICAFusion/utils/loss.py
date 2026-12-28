@@ -12,6 +12,19 @@ from descriptor.LSS import denseLSS
 from descriptor.CFOG import denseCFOG
 
 
+def _best_objectness_matches(indices, quality, shape):
+    """Pick the highest quality per (image, anchor, y, x) before indexed writes."""
+    b, a, y, x = indices
+    slot = ((b * shape[1] + a) * shape[2] + y) * shape[3] + x
+    # A stable second sort preserves descending quality within each slot.
+    # Sorting by quality alone still leaves duplicate CUDA write indices.
+    ranked = torch.sort(quality, descending=True, stable=True).indices
+    keys, order = torch.sort(slot[ranked], stable=True)
+    first = torch.ones_like(keys, dtype=torch.bool)
+    first[1:] = keys[1:] != keys[:-1]
+    return ranked[order[first]]
+
+
 def smooth_BCE(eps=0.1):  # https://github.com/ultralytics/yolov3/issues/238#issuecomment-598028441
     # return positive, negative label smoothing BCE targets
     return 1.0 - 0.5 * eps, 0.5 * eps
@@ -372,22 +385,38 @@ class ComputeLoss:
                 pwh = (ps[:, 2:4].sigmoid() * 2) ** 2 * anchors[i]
                 pbox = torch.cat((pxy, pwh), 1)  # predicted box
                 iou = bbox_iou(pbox.T, tbox[i], x1y1x2y2=False, CIoU=True)  # iou(prediction, target)
+                score_iou = iou.detach().reshape(-1).clamp_min(0)
                 if i == 0 and self.hyp.get('small_box_gain', 0):
                     from obr_dg.modules.pedestrian import smallness
                     wh = tbox[i][:, 2:4] / tbox[i].new_tensor([pi.shape[3], pi.shape[2]])
-                    weight = 1.0 + self.hyp['small_box_gain'] * smallness(wh)
-                    # Keep the total P3 budget comparable to P4/P5, even when
-                    # every positive in a mosaic is a small person.
-                    lbox += ((1.0 - iou.reshape(-1)) * weight).sum() / weight.sum()
+                    detail = smallness(wh.float())
+                    weight = 1.0 + self.hyp['small_box_gain'] * detail
+                    # Normalization cancels the relative gain in all-tiny batches.
+                    # Retain a bounded fraction of that gain for the whole P3 level.
+                    budget = 1.0 + self.hyp.get('small_box_budget', 0.0) * detail.mean()
+                    lbox += budget * ((1.0 - iou.reshape(-1)) * weight).sum() / weight.sum()
+                    mix = self.hyp.get('small_obj_iou_mix', 0.0)
+                    if mix:
+                        # Soften the CIoU penalty only for overlapping small boxes.
+                        # Non-overlapping predictions still receive zero quality.
+                        overlap = bbox_iou(pbox.detach().float().T, tbox[i].float(),
+                                           x1y1x2y2=False).reshape(-1).clamp(0, 1)
+                        score_iou = torch.lerp(score_iou.float(), overlap, mix * detail)
                 else:
                     lbox += (1.0 - iou).mean()
 
                 # Objectness
-                score_iou = iou.detach().clamp(0).type(tobj.dtype)
-                if self.sort_obj_iou:
-                    sort_id = torch.argsort(score_iou)  # 将iou按照从小到大进行排序，返回下标索引
-                    b, a, gj, gi, score_iou = b[sort_id], a[sort_id], gj[sort_id], gi[sort_id], score_iou[sort_id]
-                tobj[b, a, gj, gi] = (1.0 - self.gr) + self.gr * score_iou  # 根据model.gr设置真实框的标签值
+                if self.hyp.get('unique_obj_targets', False):
+                    chosen = _best_objectness_matches(indices[i], score_iou, tobj.shape)
+                    tobj[b[chosen], a[chosen], gj[chosen], gi[chosen]] = (
+                        (1.0 - self.gr) + self.gr * score_iou[chosen]).to(tobj.dtype)
+                else:
+                    score_iou = score_iou.to(tobj.dtype)
+                    if self.sort_obj_iou:
+                        order = torch.argsort(score_iou)
+                        b, a, gj, gi = b[order], a[order], gj[order], gi[order]
+                        score_iou = score_iou[order]
+                    tobj[b, a, gj, gi] = (1.0 - self.gr) + self.gr * score_iou
 
                 # Classification
                 if self.nc > 1:  # cls loss (only if multiple classes)

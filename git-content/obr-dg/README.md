@@ -1,4 +1,16 @@
-# OBR-DG Formal Method
+# OBR-DG Full V4
+
+V4 以 V3（18eea6c）为基础。网络、P2/P3/P4 关系图、配对裁剪和推理流程沿用 V3。训练参数集中在 [full_v4.py](obr_dg/full_v4.py)，仅对完整方法生效。以下参数为待验证的设计值。
+
+| 训练项 | V4 设置 |
+|---|---|
+| 小目标尺度 | 宽高按输入图像归一化，s = clip((0.08 − √(wh)) / 0.045, 0, 1) |
+| P3 回归 | 对匹配框按 1 + 0.40s 加权取平均，再乘以 1 + 0.08 × mean(s)。即使所有匹配框同样小，也能保留最多 8% 的整体增益 |
+| P3 目标置信度 | 从非负 CIoU 向 IoU 插值，比例为 0.25s。没有重叠的预测仍为零分 |
+| 重复匹配 | 各检测层分别按图像、锚框和网格位置保留最高置信度监督值，回归仍使用全部匹配 |
+| 关系损失 | 先按 V3 的尺度规则混合各层，再按 1 + 0.20s 对有效行人加权取平均 |
+
+运行时 run_settings.json 记录版本和参数。评估文件新增 F1（%），与精确率和召回率一样取自该次评估的最大 F1 点。比较固定阈值下的漏检率需另行统计。模型仍按源域验证集 AP50 选取。
 
 本目录包含 OBR-DG 正式版本的全部运行代码：
 
@@ -37,7 +49,7 @@
 从本目录运行下列命令。这个短实验保留正式版的数据划分、输入尺寸、随机种子、选模规则与评估器。正式训练入口仍为 100 轮。
 
 ```powershell
-E:\Project\pcnet-py310\python.exe -u -m obr_dg.formal.run_pilot12 --protocol A --method obr_dg --device 0 --batch-size 4 --workers 2 --output-root E:\OBR-DG\full_v3
+E:\Project\pcnet-py310\python.exe -u -m obr_dg.formal.run_pilot12 --protocol A --method obr_dg --device 0 --batch-size 4 --workers 2 --output-root E:\OBR-DG\full_v4
 ```
 
 输出位于 `pilot12/protocol_a/obr_dg_seed100/`。其中 `run_settings.json` 记录本次训练轮数、权重摘要和划分摘要。目录已有结果时需另选输出根目录。`source_scales.csv` 记录源域配对裁剪前后的两组行人数量。小行人组使用归一化框面积平方根小于 0.08 的内部训练阈值。该统计不能代替测试集的小目标 AP。
@@ -57,7 +69,7 @@ FORMAL_IMAGE_SIZE = 640
 从本目录运行：
 
 ```powershell
-E:\Project\pcnet-py310\python.exe -u -m obr_dg.formal.run_formal --protocol A --method obr_dg --device 0 --batch-size 4 --workers 2
+E:\Project\pcnet-py310\python.exe -u -m obr_dg.formal.run_formal --protocol A --method obr_dg --device 0 --batch-size 4 --workers 2 --output-root E:\OBR-DG\formal_results_full_v4
 ```
 
 正式模型结构来自 ICAFusion 上游提交 `6c06b831c70f484b7a434d51cd71e2a2586d1998`。详细来源记录见 `third_party/ICAFusion/UPSTREAM_COMMIT.txt`，第三方许可见 `third_party/ICAFusion/LICENSE`。

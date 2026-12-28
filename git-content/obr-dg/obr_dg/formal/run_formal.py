@@ -10,6 +10,7 @@ from typing import Iterable, List
 from obr_dg.formal import FORMAL_EPOCHS, FORMAL_IMAGE_SIZE, FORMAL_SEED
 from obr_dg.formal.audit import audit
 from obr_dg.formal.protocol import PROTOCOLS
+from obr_dg.full_v4 import FULL_V4
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -104,8 +105,8 @@ def run_experiments(*, pilot: bool = False) -> None:
             if pilot:
                 run_name = f"pilot12/{run_name}"
             run_dir = output_root / run_name
-            if pilot and run_dir.exists() and any(run_dir.iterdir()):
-                raise FileExistsError(f"Pilot results already exist in {run_dir}. Set a new --output-root.")
+            if (pilot or method == "obr_dg") and run_dir.exists() and any(run_dir.iterdir()):
+                raise FileExistsError(f"Results already exist in {run_dir}. Set a new --output-root.")
             run_dir.mkdir(parents=True, exist_ok=True)
             metadata = {
                 "schedule": schedule, "epochs": epochs, "seed": FORMAL_SEED,
@@ -114,6 +115,8 @@ def run_experiments(*, pilot: bool = False) -> None:
                 "train_stem_digest": protocol_info["train_stem_digest"],
                 "validation_stem_digest": protocol_info["validation_stem_digest"],
             }
+            if method == "obr_dg":
+                metadata.update(full_version="V4", full_overrides=FULL_V4)
             (run_dir / "run_settings.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
             train_command = [
                 str(python), "-u", str(OFFICIAL_ROOT / "train.py"),

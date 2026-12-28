@@ -49,6 +49,7 @@ from obr_dg_bridge import (
     relation_loss,
 )
 from obr_dg.modules.mcpda import paired_zoom
+from obr_dg.full_v4 import FULL_V4
 from obr_dg.modules.ema_teacher import FULL_LAYERS, enable_balanced_pooling
 from obr_dg.modules.pedestrian import smallness
 
@@ -59,7 +60,7 @@ def train_rgb_ir(hyp, opt, device, tb_writer=None):
     if full:
         # Keep real scenes in the batch. Apply appearance shifts after the clean
         # teacher view is split off, not as a second HSV transform on both sensors.
-        hyp.update(mosaic=0.65, hsv_h=0.0, hsv_s=0.0, hsv_v=0.0, small_box_gain=0.30)
+        hyp.update(FULL_V4)
         # Give short training budgets a plateau at full relation strength.
         opt.warmup_epochs = min(opt.warmup_epochs, max(1, opt.epochs // 4))
         opt.ramp_epochs = min(opt.ramp_epochs, max(1, opt.epochs // 3))
@@ -415,6 +416,7 @@ def train_rgb_ir(hyp, opt, device, tb_writer=None):
                         opt.bg_eta,
                         use_object=opt.method != 'obr_dg_no_object',
                         use_background=opt.method != 'obr_dg_no_background',
+                        small_relation_gain=hyp['small_relation_gain'] if full else 0.0,
                     )
                     # Match the batch scaling of ComputeLoss on short final batches too.
                     loss = loss + opt.lambda_rel * ramp * auxiliary_loss * imgs_rgb.shape[0]

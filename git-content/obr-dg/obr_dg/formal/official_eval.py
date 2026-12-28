@@ -59,6 +59,7 @@ def main() -> None:
     metrics = {
         "precision": float(precision) * 100,
         "recall": float(recall) * 100,
+        "F1": float(f1) * 100,
         "AP50": float(ap50) * 100,
         "AP50:95": float(mean_ap) * 100,
         "maps": [float(value) * 100 for value in maps],

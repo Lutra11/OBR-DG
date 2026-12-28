@@ -1,6 +1,6 @@
 # OBR-DG Official Experiment Package
 
-本目录为独立的 ICAFusion 正式实验包，不含数据集或预训练权重。当前 Full 版本按行人尺度组合 P2、P3、P4 的关系监督，并在配对裁剪时保护中大行人。新版尚未训练或验证精度。
+本目录为独立的 ICAFusion 正式实验包，不含数据集或预训练权重。Full V4 延续 V3 的多尺度框架，调整小行人的回归、目标置信度和关系监督。V4 尚未训练或验证精度。
 
 与协议 A 的 12 轮结果对比时，请使用[独立的 12 轮入口](obr-dg/README.md#12-轮协议-a-对比)。下面是 100 轮正式训练命令。
 
@@ -8,7 +8,7 @@
 
 ```powershell
 Set-Location .\git-content\obr-dg
-E:\Project\pcnet-py310\python.exe -u -m obr_dg.formal.run_formal --protocol all --method obr_dg --device 0 --batch-size 4 --workers 2 --output-root E:\OBR-DG\formal_results_full_v3
+E:\Project\pcnet-py310\python.exe -u -m obr_dg.formal.run_formal --protocol all --method obr_dg --device 0 --batch-size 4 --workers 2 --output-root E:\OBR-DG\formal_results_full_v4
 ```
 
 ## 固定正式设置
